@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Archery Slope Distance</title>
+<meta name="claude:search" content="A mobile web tool for archers that measures the slope angle to a target using the phone’s camera crosshair and motion sensors, then converts a line-of-sight distance into the horizontal distance to shoot for uphill and downhill shots, and suggests a longer-distance sight mark for very close targets. Enter the distance, aim the reticle at the target, lock the angle and read the result. Also known as a slope distance calculator, angle compensation tool or inclinometer.">
+<style>
+  :root {
+    --panel-bg: rgba(255,255,255,.88);
+    --panel-fg: #111418;
+    --muted: #5b6470;
+    --field-bg: rgba(0,0,0,.07);
+    --accent: #1d6fe8;
+    --accent-fg: #fff;
+    --locked: #1fa24a;
+    --reticle: #ffd60a;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --panel-bg: rgba(28,30,34,.88);
+      --panel-fg: #f2f4f7;
+      --muted: #a1a9b5;
+      --field-bg: rgba(255,255,255,.1);
+      --accent: #4d94ff;
+      --accent-fg: #0b1220;
+      --locked: #3ddc76;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --panel-bg: rgba(28,30,34,.88);
+    --panel-fg: #f2f4f7;
+    --muted: #a1a9b5;
+    --field-bg: rgba(255,255,255,.1);
+    --accent: #4d94ff;
+    --accent-fg: #0b1220;
+    --locked: #3ddc76;
+    color-scheme: dark;
+  }
+  html { height: 100%; scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body {
+    height: 100%; margin: 0; overflow: hidden; background: #000; color: var(--panel-fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  .reticle {
+    position: fixed; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px;
+    color: var(--reticle); pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,.9));
+  }
+  body.locked .reticle { color: var(--locked); }
+
+  .top { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: center;
+         padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 0; pointer-events: none; }
+  .badge { background: rgba(0,0,0,.58); color: #fff; border-radius: 16px; padding: 6px 22px; text-align: center; }
+  .angle { font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .slope { font-size: 14px; font-weight: 600; }
+  .slope.up { color: #ff9f0a; } .slope.down { color: #5ac8fa; }
+
+  .note { position: fixed; left: 50%; top: calc(50% + 90px); transform: translateX(-50%); width: min(86vw, 360px);
+          background: rgba(0,0,0,.65); color: #fff; font-size: 13px; text-align: center;
+          padding: 10px 14px; border-radius: 12px; display: none; }
+
+  .panel {
+    position: fixed; bottom: 0; max-width: 520px;
+    left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px));
+    margin: 0 auto calc(env(safe-area-inset-bottom, 0px) + 8px);
+    background: var(--panel-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-radius: 20px; padding: 14px; box-sizing: border-box; max-height: 70%; overflow-y: auto; overscroll-behavior: contain;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  }
+  .result { text-align: center; }
+  .result .lbl { font-size: 13px; color: var(--muted); }
+  .result .big { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .result .sub { font-size: 12px; color: var(--muted); }
+  .hint { text-align: center; font-size: 14px; color: var(--muted); padding: 6px 0; }
+  .row { display: flex; gap: 10px; min-width: 0; }
+  input {
+    flex: 1 1 0; width: 0; min-width: 0; box-sizing: border-box; font-size: 20px; padding: 10px 12px; border: 0; border-radius: 10px;
+    background: var(--field-bg); color: var(--panel-fg); font-family: inherit;
+  }
+  .seg { display: flex; flex: none; background: var(--field-bg); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--panel-fg); font-size: 16px; padding: 0 14px;
+                border-radius: 8px; font-family: inherit; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .lock { border: 0; border-radius: 12px; padding: 13px; font-size: 17px; font-weight: 600; font-family: inherit;
+          background: var(--accent); color: var(--accent-fg); }
+  body.locked .lock { background: var(--locked); color: #fff; }
+
+  .short { background: var(--field-bg); border-left: 4px solid var(--accent); border-radius: 10px;
+           padding: 8px 12px; margin-top: 8px; font-size: 15px; text-align: left; }
+  .short b { font-variant-numeric: tabular-nums; }
+  .short span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .adv summary { cursor: pointer; font-size: 14px; color: var(--muted); padding: 4px 0; text-align: center; }
+  .adv-body { display: grid; gap: 8px; padding-top: 6px; }
+  .adv label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .adv label > span:first-child { flex: 1.4 1 0; min-width: 0; }
+  .adv label input { font-size: 16px; padding: 8px 10px; }
+  .adv label .u { width: 28px; color: var(--muted); }
+  .adv-note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+  .start { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; align-items: center;
+           justify-content: center; padding: 24px; z-index: 5; }
+  .card { background: var(--panel-bg); color: var(--panel-fg); border-radius: 20px; padding: 24px;
+          max-width: 380px; box-sizing: border-box; text-align: center; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .card h1 { margin: 0; font-size: 24px; }
+  .card p { margin: 0; font-size: 15px; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+
+<svg class="reticle" viewBox="0 0 140 140" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+  <circle cx="70" cy="70" r="45"/>
+  <path d="M0 70H62M78 70H140M70 0V62M70 78V140"/>
+  <circle cx="70" cy="70" r="2" fill="currentColor"/>
+</svg>
+
+<div class="top"><div class="badge">
+  <div class="angle" id="angle">+0.0°</div>
+  <div class="slope" id="slope">Level</div>
+</div></div>
+
+<div class="note" id="note"></div>
+
+<div class="panel">
+  <div class="result" id="result"></div>
+  <div class="row">
+    <input id="dist" type="text" inputmode="decimal" placeholder="Line-of-sight distance" autocomplete="off">
+    <div class="seg" role="group" aria-label="Unit">
+      <button type="button" data-unit="yd" aria-pressed="true">yd</button>
+      <button type="button" data-unit="m" aria-pressed="false">m</button>
+    </div>
+  </div>
+  <button class="lock" id="lock" type="button">Lock angle</button>
+  <details class="adv">
+    <summary>Short-range sight marks</summary>
+    <div class="adv-body">
+      <label><span>Arrow speed</span><input id="fps" type="text" inputmode="decimal" placeholder="e.g. 280" autocomplete="off"><span class="u">fps</span></label>
+      <label><span>Sight height above arrow</span><input id="sh" type="text" inputmode="decimal" placeholder="e.g. 5" autocomplete="off"><span class="u">in</span></label>
+      <p class="adv-note" id="advnote"></p>
+    </div>
+  </details>
+</div>
+
+<div class="start" id="start">
+  <div class="card">
+    <h1>Slope Distance</h1>
+    <p>Point the crosshair at your target to read the uphill or downhill angle, then get the horizontal distance to shoot for.</p>
+    <p>Your browser will ask for camera and motion access. Nothing leaves your device.</p>
+    <button class="lock" id="go" type="button">Start</button>
+  </div>
+</div>
+
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var angle = 0, smoothed = null, locked = null, unit = 'yd', gotData = false;
+
+  function current() { return locked === null ? angle : locked; }
+
+  function fmtAngle(a) { return (a < 0 ? '\u2212' : '+') + Math.abs(a).toFixed(1) + '\u00B0'; }
+
+  function readNum(id) { return parseFloat($(id).value.replace(',', '.')); }
+
+  // Short-range reference (no air drag). The arrow crosses the line of sight twice:
+  // once close in (x1) and once at the sight mark distance (x2). Their product is
+  // constant, x1 * x2 = h / k, with h = sight height above the arrow and
+  // k = g / (2 v^2). So a very close target at distance d can be shot with the
+  // mark for distance C / d, where C = h / k.
+  function ftPerUnit() { return unit === 'yd' ? 3 : 3.28084; }
+
+  function shortConst() {
+    var v = readNum('fps'), sh = readNum('sh');
+    if (!(v > 0) || !(sh > 0)) return null;
+    return (sh / 12) / (32.174 / (2 * v * v));
+  }
+
+  function shortRangeHtml(d) {
+    var C = shortConst();
+    if (C === null) return '';
+    var ft = ftPerUnit(), dFt = d * ft;
+    if (!(dFt > 0) || dFt * dFt >= C) return '';
+    var mark = (C / dFt) / ft;
+    if (mark < d * 1.1) return '';
+    return '<div class="short">Very close: use your <b>' + mark.toFixed(1) + ' ' + unit +
+      '</b> mark<span>Your arrow crosses your line of sight again near this distance, so the longer mark is on at this range.</span></div>';
+  }
+
+  function updateNote() {
+    var C = shortConst(), el = $('advnote');
+    if (C === null) {
+      el.textContent = 'Enter both values to get a longer-mark suggestion for very close targets.';
+      return;
+    }
+    el.textContent = 'Applies inside about ' + (Math.sqrt(C) / ftPerUnit()).toFixed(0) + ' ' + unit +
+      '. Only useful if your sight has a mark that far out. Ignores air drag, so confirm at the range.';
+  }
+
+  function save() {
+    try {
+      localStorage.setItem('sd.fps', $('fps').value);
+      localStorage.setItem('sd.sh', $('sh').value);
+      localStorage.setItem('sd.unit', unit);
+    } catch (e) {}
+  }
+
+  function restore() {
+    try {
+      var f = localStorage.getItem('sd.fps'), h = localStorage.getItem('sd.sh'), u = localStorage.getItem('sd.unit');
+      if (f) $('fps').value = f;
+      if (h) $('sh').value = h;
+      if (u === 'm' || u === 'yd') unit = u;
+    } catch (e) {}
+  }
+
+  function render() {
+    var a = current();
+    $('angle').textContent = fmtAngle(a);
+    var s = $('slope');
+    s.className = 'slope' + (Math.abs(a) < 0.5 ? '' : (a > 0 ? ' up' : ' down'));
+    s.textContent = (Math.abs(a) < 0.5 ? 'Level' : (a > 0 ? 'Uphill' : 'Downhill')) + (locked === null ? '' : ' \uD83D\uDD12');
+
+    var los = parseFloat($('dist').value.replace(',', '.'));
+    var r = $('result');
+    if (los > 0) {
+      var h = los * Math.cos(a * Math.PI / 180);
+      r.innerHTML = '<div class="lbl">Shoot as if</div><div class="big">' + h.toFixed(1) + ' ' + unit +
+        '</div><div class="sub">' + los + ' ' + unit + ' \u00D7 cos(' + Math.abs(a).toFixed(1) + '\u00B0) \u00B7 ' +
+        (los - h).toFixed(1) + ' ' + unit + ' shorter</div>' + shortRangeHtml(h);
+    } else {
+      r.innerHTML = '<div class="hint">Enter a line-of-sight distance</div>';
+    }
+  }
+
+  // Elevation of the back camera's axis above the horizon, from beta/gamma.
+  // The device's +Z axis has an upward component of cos(beta)*cos(gamma);
+  // the camera looks along -Z, so its elevation is asin(-cos(beta)*cos(gamma)).
+  function onOrient(e) {
+    if (e.beta === null || e.gamma === null || e.beta === undefined) return;
+    gotData = true;
+    var b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+    var s = Math.max(-1, Math.min(1, -Math.cos(b) * Math.cos(g)));
+    var deg = Math.asin(s) * 180 / Math.PI;
+    smoothed = smoothed === null ? deg : smoothed * 0.8 + deg * 0.2;
+    angle = smoothed;
+    render();
+  }
+
+  function showNote(text) {
+    var n = $('note');
+    n.textContent = text;
+    n.style.display = text ? 'block' : 'none';
+  }
+
+  async function start() {
+    $('go').disabled = true;
+    var motionOk = true;
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function') {
+        var res = await DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') motionOk = false;
+      }
+    } catch (err) { motionOk = false; }
+    window.addEventListener('deviceorientation', onOrient);
+
+    var camOk = true;
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false
+      });
+      $('cam').srcObject = stream;
+      try { await $('cam').play(); } catch (err) {}
+    } catch (err) { camOk = false; }
+
+    $('start').style.display = 'none';
+    if (!motionOk) {
+      showNote('Motion access was denied, so the angle can\u2019t be measured. Allow motion sensors for this site in your browser settings and reload.');
+    } else if (!camOk) {
+      showNote('Camera unavailable \u2014 the angle still works, just without the live view.');
+    }
+    setTimeout(function () {
+      if (!gotData && motionOk) {
+        showNote('No motion data received. Open this page directly in your phone\u2019s browser (not inside another app\u2019s preview) and make sure motion sensors are allowed.');
+      }
+    }, 2000);
+  }
+
+  $('go').addEventListener('click', start);
+  $('dist').addEventListener('input', render);
+  $('dist').addEventListener('keydown', function (e) { if (e.key === 'Enter') e.target.blur(); });
+  $('lock').addEventListener('click', function () {
+    $('dist').blur();
+    locked = locked === null ? angle : null;
+    document.body.classList.toggle('locked', locked !== null);
+    $('lock').textContent = locked === null ? 'Lock angle' : 'Unlock angle';
+    render();
+  });
+  function setUnit(u) {
+    unit = u;
+    document.querySelectorAll('.seg button').forEach(function (x) {
+      x.setAttribute('aria-pressed', x.getAttribute('data-unit') === u ? 'true' : 'false');
+    });
+    updateNote();
+    render();
+  }
+  document.querySelectorAll('.seg button').forEach(function (b) {
+    b.addEventListener('click', function () { setUnit(b.getAttribute('data-unit')); save(); });
+  });
+  ['fps', 'sh'].forEach(function (id) {
+    $(id).addEventListener('input', function () { updateNote(); render(); save(); });
+  });
+
+  restore();
+  setUnit(unit);
+</script>
+</body>
+</html>
